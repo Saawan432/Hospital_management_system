@@ -25,6 +25,7 @@ from app.schemas.pharmacy import (
     MedicineUpdate,
 )
 from app.services.audit_service import record_audit
+from app.services.ws_manager import ws_manager
 from app.utils.code_generator import next_sequence_code
 from app.utils.pagination import paginate_query
 
@@ -195,6 +196,13 @@ def dispense_medicine(
     )
     db.commit()
     db.refresh(rec)
+    if med.stock_quantity <= med.reorder_level:
+        ws_manager.emit_event(
+            event_type="pharmacy.low_stock",
+            title="Low Pharmacy Stock Alert",
+            message=f"{med.name} ({med.sku}) has only {med.stock_quantity} {med.unit}(s) left.",
+            severity="warning",
+        )
     return _dispense_to_response(rec)
 
 

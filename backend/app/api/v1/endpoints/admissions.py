@@ -30,6 +30,7 @@ from app.schemas.admission import (
 )
 from app.schemas.common import PaginatedResponse
 from app.services.audit_service import record_audit
+from app.services.ws_manager import ws_manager
 from app.utils.code_generator import next_sequence_code
 from app.utils.pagination import paginate_query
 
@@ -241,6 +242,12 @@ def admit_patient(
     )
     db.commit()
     db.refresh(admission)
+    ws_manager.emit_event(
+        event_type="admission.admitted",
+        title="Patient Admitted",
+        message=f"{admission.admission_number}: {patient.first_name} {patient.last_name} assigned to Bed {bed.bed_number}",
+        severity="warning",
+    )
     return _admission_to_response(admission)
 
 
@@ -310,4 +317,10 @@ def discharge_patient(
     )
     db.commit()
     db.refresh(admission)
+    ws_manager.emit_event(
+        event_type="admission.discharged",
+        title="Patient Discharged",
+        message=f"{admission.admission_number} discharged (Bed {admission.bed.bed_number} now available)",
+        severity="success",
+    )
     return _admission_to_response(admission)

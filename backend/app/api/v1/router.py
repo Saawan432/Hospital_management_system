@@ -20,6 +20,7 @@ from app.api.v1.endpoints import (
     roles,
     settings,
     users,
+    ws,
 )
 
 api_router = APIRouter()
@@ -38,3 +39,4 @@ api_router.include_router(pharmacy.router)
 api_router.include_router(laboratory.router)
 api_router.include_router(inventory.router)
 api_router.include_router(settings.router)
+api_router.include_router(ws.router)

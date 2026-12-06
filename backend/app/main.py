@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
@@ -14,6 +15,7 @@ from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import setup_logging
 from app.middleware.request_logging import RequestLoggingMiddleware
+from app.services.ws_manager import ws_manager
 
 setup_logging(settings.LOG_LEVEL)
 logger = logging.getLogger(__name__)
@@ -22,6 +24,7 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Run startup and shutdown hooks cleanly."""
+    ws_manager.set_event_loop(asyncio.get_running_loop())
     logger.info("Starting %s (%s)", settings.APP_NAME, settings.ENVIRONMENT)
     yield
     logger.info("Shutting down %s", settings.APP_NAME)

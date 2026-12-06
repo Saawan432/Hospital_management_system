@@ -17,6 +17,7 @@ from app.models.patient import Patient
 from app.schemas.common import PaginatedResponse
 from app.schemas.patient import PatientCreate, PatientResponse, PatientUpdate
 from app.services.audit_service import record_audit
+from app.services.ws_manager import ws_manager
 from app.utils.code_generator import next_sequence_code
 from app.utils.pagination import paginate_query
 from app.core.exceptions import NotFoundException
@@ -82,6 +83,12 @@ def create_patient(
     )
     db.commit()
     db.refresh(patient)
+    ws_manager.emit_event(
+        event_type="patient.created",
+        title="New Patient Registered",
+        message=f"{patient.first_name} {patient.last_name} ({patient.mrn})",
+        severity="info",
+    )
     return PatientResponse.model_validate(patient)
 
 
@@ -125,6 +132,12 @@ def update_patient(
     )
     db.commit()
     db.refresh(patient)
+    ws_manager.emit_event(
+        event_type="patient.created",
+        title="New Patient Registered",
+        message=f"{patient.first_name} {patient.last_name} ({patient.mrn})",
+        severity="info",
+    )
     return PatientResponse.model_validate(patient)
 
 

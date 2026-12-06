@@ -24,6 +24,7 @@ from app.schemas.appointment import (
 )
 from app.schemas.common import PaginatedResponse
 from app.services.audit_service import record_audit
+from app.services.ws_manager import ws_manager
 from app.utils.code_generator import next_sequence_code
 from app.utils.pagination import paginate_query
 
@@ -130,6 +131,12 @@ def create_appointment(
     )
     db.commit()
     db.refresh(apt)
+    ws_manager.emit_event(
+        event_type="appointment.created",
+        title="Appointment Scheduled",
+        message=f"{apt.appointment_number}: {patient.first_name} {patient.last_name} with {doctor.full_name} ({payload.scheduled_date} {payload.scheduled_time})",
+        severity="info",
+    )
     return _to_response(apt)
 
 
@@ -161,4 +168,10 @@ def update_appointment(
     )
     db.commit()
     db.refresh(apt)
+    ws_manager.emit_event(
+        event_type="appointment.created",
+        title="Appointment Scheduled",
+        message=f"{apt.appointment_number}: {patient.first_name} {patient.last_name} with {doctor.full_name} ({payload.scheduled_date} {payload.scheduled_time})",
+        severity="info",
+    )
     return _to_response(apt)

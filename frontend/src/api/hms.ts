@@ -101,6 +101,31 @@ export const billingApi = {
     (await apiClient.post<Invoice>("/billing/invoices", payload)).data,
   recordPayment: async (invoiceId: string, payload: Record<string, unknown>) =>
     (await apiClient.post<Payment>(`/billing/invoices/${invoiceId}/payments`, payload)).data,
+  createRazorpayOrder: async (invoiceId: string, amount: number, currency = "INR") =>
+    (
+      await apiClient.post<{
+        order_id: string;
+        amount: number;
+        currency: string;
+        key_id: string;
+        invoice_number: string;
+      }>(`/billing/invoices/${invoiceId}/razorpay/order`, { amount, currency })
+    ).data,
+  verifyRazorpayPayment: async (
+    invoiceId: string,
+    payload: {
+      razorpay_order_id: string;
+      razorpay_payment_id: string;
+      razorpay_signature: string;
+      amount: number;
+    }
+  ) =>
+    (
+      await apiClient.post<Payment>(
+        `/billing/invoices/${invoiceId}/razorpay/verify`,
+        payload
+      )
+    ).data,
 };
 
 export const pharmacyApi = {

@@ -46,6 +46,9 @@ class Settings(BaseSettings):
 
     LOG_LEVEL: str = "INFO"
 
+    RAZORPAY_KEY_ID: str = ""
+    RAZORPAY_KEY_SECRET: str = ""
+
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
     def parse_cors_origins(cls, value: object) -> List[str]:

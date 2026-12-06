@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   Activity,
@@ -28,11 +28,10 @@ import {
   X,
 } from "lucide-react";
 import { logout } from "@/api/auth";
-import { dashboardApi } from "@/api/hms";
 import { useAuthStore } from "@/features/auth/authStore";
+import { useLiveNotifications } from "@/hooks/useLiveNotifications";
 import { useToastStore } from "@/hooks/useToast";
 import { useUIStore } from "@/stores/uiStore";
-import type { DashboardSummary } from "@/types/hms";
 
 interface NavItem {
   label: string;
@@ -53,23 +52,20 @@ export const MainLayout: React.FC = () => {
   const {
     sidebarCollapsed,
     mobileMenuOpen,
+    wsStatus,
+    liveSnapshot,
+    notifications,
     toggleSidebarCollapsed,
     setMobileMenuOpen,
+    markAllNotificationsRead,
+    clearNotifications,
   } = useUIStore();
+
+  useLiveNotifications();
 
   const [quickSearch, setQuickSearch] = useState("");
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [alerts, setAlerts] = useState<DashboardSummary | null>(null);
-
-  useEffect(() => {
-    dashboardApi
-      .summary()
-      .then(setAlerts)
-      .catch(() => {
-        // Ignore background notification fetch errors
-      });
-  }, []);
 
   const handleLogout = async () => {
     try {
@@ -135,8 +131,11 @@ export const MainLayout: React.FC = () => {
     },
   ];
 
+  const unreadCount = notifications.filter((n) => !n.read).length;
   const alertCount =
-    (alerts?.low_stock_alerts ?? 0) + (alerts?.pending_lab_orders ?? 0);
+    unreadCount +
+    liveSnapshot.low_stock_alerts +
+    liveSnapshot.pending_lab_orders;
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900">
@@ -242,8 +241,24 @@ export const MainLayout: React.FC = () => {
               sidebarCollapsed ? "justify-center" : "px-2"
             }`}
           >
-            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
-            {!sidebarCollapsed && <span>PostgreSQL &amp; API v1 Ready</span>}
+            <span
+              className={`h-2 w-2 shrink-0 rounded-full ${
+                wsStatus === "connected"
+                  ? "bg-emerald-500"
+                  : wsStatus === "connecting"
+                  ? "bg-amber-400 animate-pulse"
+                  : "bg-slate-300"
+              }`}
+            />
+            {!sidebarCollapsed && (
+              <span>
+                {wsStatus === "connected"
+                  ? "Live Socket Connected"
+                  : wsStatus === "connecting"
+                  ? "Connecting Socket..."
+                  : "Socket Offline"}
+              </span>
+            )}
           </div>
         </div>
       </aside>
@@ -358,10 +373,32 @@ export const MainLayout: React.FC = () => {
                 )}
               </button>
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-72 rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
-                  <p className="text-xs font-semibold text-slate-900">
-                    Operational Alerts
-                  </p>
+                <div className="absolute right-0 mt-2 w-80 rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-slate-900">
+                      Live Notifications
+                    </p>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      {notifications.length > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={markAllNotificationsRead}
+                            className="text-sky-600 hover:underline"
+                          >
+                            Mark read
+                          </button>
+                          <button
+                            type="button"
+                            onClick={clearNotifications}
+                            className="text-slate-400 hover:text-slate-600"
+                          >
+                            Clear
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
                   <div className="mt-2 space-y-2 text-xs">
                     <button
                       type="button"
@@ -373,7 +410,7 @@ export const MainLayout: React.FC = () => {
                     >
                       <span>Pending Lab Orders</span>
                       <span className="font-bold">
-                        {alerts?.pending_lab_orders ?? 0}
+                        {liveSnapshot.pending_lab_orders}
                       </span>
                     </button>
                     <button
@@ -386,9 +423,28 @@ export const MainLayout: React.FC = () => {
                     >
                       <span>Low-Stock Alerts</span>
                       <span className="font-bold">
-                        {alerts?.low_stock_alerts ?? 0}
+                        {liveSnapshot.low_stock_alerts}
                       </span>
                     </button>
+                    {notifications.length > 0 && (
+                      <div className="max-h-56 space-y-1.5 overflow-y-auto border-t border-slate-100 pt-2">
+                        {notifications.map((n) => (
+                          <div
+                            key={n.id}
+                            className={`rounded-lg border px-2.5 py-2 ${
+                              n.read
+                                ? "border-slate-100 bg-white"
+                                : "border-sky-200 bg-sky-50/50"
+                            }`}
+                          >
+                            <p className="font-semibold text-slate-900">
+                              {n.title}
+                            </p>
+                            <p className="text-slate-600">{n.message}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

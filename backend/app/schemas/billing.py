@@ -35,10 +35,30 @@ class PaymentCreate(BaseModel):
     amount: Decimal = Field(..., gt=0)
     payment_method: str = Field(
         default="card",
-        pattern="^(cash|card|bank_transfer|insurance|upi)$",
+        pattern="^(cash|card|bank_transfer|insurance|upi|razorpay)$",
     )
     reference_number: Optional[str] = Field(default=None, max_length=100)
     notes: Optional[str] = None
+
+
+class RazorpayOrderCreate(BaseModel):
+    amount: Decimal = Field(..., gt=0)
+    currency: str = Field(default="INR", min_length=3, max_length=3)
+
+
+class RazorpayOrderResponse(BaseModel):
+    order_id: str
+    amount: int
+    currency: str
+    key_id: str
+    invoice_number: str
+
+
+class RazorpayVerifyRequest(BaseModel):
+    razorpay_order_id: str = Field(..., min_length=1)
+    razorpay_payment_id: str = Field(..., min_length=1)
+    razorpay_signature: str = Field(..., min_length=1)
+    amount: Decimal = Field(..., gt=0)
 
 
 class PaymentResponse(BaseModel):

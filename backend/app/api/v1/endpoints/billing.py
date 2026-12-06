@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import ConflictException, NotFoundException
+from app.core.exceptions import AppException, ConflictException, NotFoundException
 from app.db.session import get_db
 from app.dependencies.auth import require_permissions
 from app.models.auth import User
@@ -22,9 +22,14 @@ from app.schemas.billing import (
     InvoiceResponse,
     PaymentCreate,
     PaymentResponse,
+    RazorpayOrderCreate,
+    RazorpayOrderResponse,
+    RazorpayVerifyRequest,
 )
 from app.schemas.common import PaginatedResponse
+from app.services import razorpay_service
 from app.services.audit_service import record_audit
+from app.services.ws_manager import ws_manager
 from app.utils.code_generator import next_sequence_code
 from app.utils.pagination import paginate_query
 
@@ -134,6 +139,64 @@ def create_invoice(
     return _to_response(invoice)
 
 
+def _get_payable_invoice(db: Session, invoice_id: UUID, amount: Decimal) -> Invoice:
+    invoice = db.get(Invoice, invoice_id)
+    if invoice is None or invoice.is_deleted:
+        raise NotFoundException("Invoice", invoice_id)
+    if invoice.status == "cancelled":
+        raise ConflictException("Cannot record payment on a cancelled invoice.")
+    balance = invoice.total_amount - invoice.paid_amount
+    if amount > balance:
+        raise ConflictException(
+            f"Payment amount (${amount}) exceeds remaining balance (${balance})."
+        )
+    return invoice
+
+
+def _apply_payment_to_invoice(
+    db: Session,
+    *,
+    invoice: Invoice,
+    current_user: User,
+    amount: Decimal,
+    payment_method: str,
+    reference_number: Optional[str],
+    notes: Optional[str],
+) -> PaymentResponse:
+    receipt_num = next_sequence_code(db, Payment, "receipt_number", "RCP")
+    payment = Payment(
+        invoice_id=invoice.id,
+        receipt_number=receipt_num,
+        amount=amount,
+        payment_method=payment_method,
+        reference_number=reference_number,
+        received_by_id=current_user.id,
+        notes=notes,
+    )
+    db.add(payment)
+    invoice.paid_amount = invoice.paid_amount + amount
+    invoice.status = "paid" if invoice.paid_amount >= invoice.total_amount else "partial"
+
+    db.flush()
+    record_audit(
+        db,
+        user=current_user,
+        action="RECORD_PAYMENT",
+        resource_type="payment",
+        resource_id=payment.receipt_number,
+        details=f"Recorded ${amount} ({payment_method}) for {invoice.invoice_number}",
+    )
+    db.commit()
+    db.refresh(payment)
+    ws_manager.emit_event(
+        event_type="billing.payment_received",
+        title="Payment Received",
+        message=f"{payment.receipt_number}: ${amount} via {payment_method} for {invoice.invoice_number}",
+        severity="success",
+    )
+    return PaymentResponse.model_validate(payment)
+
+
 @router.post(
     "/invoices/{invoice_id}/payments",
     response_model=PaymentResponse,
@@ -145,44 +208,73 @@ def record_payment(
     current_user: User = Depends(require_permissions("billing:write")),
     db: Session = Depends(get_db),
 ) -> PaymentResponse:
-    invoice = db.get(Invoice, invoice_id)
-    if invoice is None or invoice.is_deleted:
-        raise NotFoundException("Invoice", invoice_id)
-    if invoice.status == "cancelled":
-        raise ConflictException("Cannot record payment on a cancelled invoice.")
-
-    balance = invoice.total_amount - invoice.paid_amount
-    if payload.amount > balance:
-        raise ConflictException(
-            f"Payment amount (${payload.amount}) exceeds remaining balance (${balance})."
-        )
-
-    receipt_num = next_sequence_code(db, Payment, "receipt_number", "RCP")
-    payment = Payment(
-        invoice_id=invoice.id,
-        receipt_number=receipt_num,
+    invoice = _get_payable_invoice(db, invoice_id, payload.amount)
+    return _apply_payment_to_invoice(
+        db,
+        invoice=invoice,
+        current_user=current_user,
         amount=payload.amount,
         payment_method=payload.payment_method,
         reference_number=payload.reference_number,
-        received_by_id=current_user.id,
         notes=payload.notes,
     )
-    db.add(payment)
-    invoice.paid_amount = invoice.paid_amount + payload.amount
-    if invoice.paid_amount >= invoice.total_amount:
-        invoice.status = "paid"
-    else:
-        invoice.status = "partial"
 
-    db.flush()
-    record_audit(
-        db,
-        user=current_user,
-        action="RECORD_PAYMENT",
-        resource_type="payment",
-        resource_id=payment.receipt_number,
-        details=f"Recorded ${payload.amount} ({payload.payment_method}) for {invoice.invoice_number}",
+
+@router.post(
+    "/invoices/{invoice_id}/razorpay/order",
+    response_model=RazorpayOrderResponse,
+)
+def create_razorpay_order(
+    invoice_id: UUID,
+    payload: RazorpayOrderCreate,
+    _: User = Depends(require_permissions("billing:write")),
+    db: Session = Depends(get_db),
+) -> RazorpayOrderResponse:
+    invoice = _get_payable_invoice(db, invoice_id, payload.amount)
+    order = razorpay_service.create_order(
+        amount=payload.amount,
+        receipt=invoice.invoice_number,
+        currency=payload.currency.upper(),
+        notes={"invoice_id": str(invoice.id), "invoice_number": invoice.invoice_number},
     )
-    db.commit()
-    db.refresh(payment)
-    return PaymentResponse.model_validate(payment)
+    return RazorpayOrderResponse(
+        order_id=order["order_id"],
+        amount=order["amount"],
+        currency=order["currency"],
+        key_id=order["key_id"],
+        invoice_number=invoice.invoice_number,
+    )
+
+
+@router.post(
+    "/invoices/{invoice_id}/razorpay/verify",
+    response_model=PaymentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def verify_razorpay_payment(
+    invoice_id: UUID,
+    payload: RazorpayVerifyRequest,
+    current_user: User = Depends(require_permissions("billing:write")),
+    db: Session = Depends(get_db),
+) -> PaymentResponse:
+    invoice = _get_payable_invoice(db, invoice_id, payload.amount)
+    is_valid = razorpay_service.verify_payment_signature(
+        razorpay_order_id=payload.razorpay_order_id,
+        razorpay_payment_id=payload.razorpay_payment_id,
+        razorpay_signature=payload.razorpay_signature,
+    )
+    if not is_valid:
+        raise AppException(
+            message="Invalid Razorpay payment signature.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            error_code="INVALID_RAZORPAY_SIGNATURE",
+        )
+    return _apply_payment_to_invoice(
+        db,
+        invoice=invoice,
+        current_user=current_user,
+        amount=payload.amount,
+        payment_method="razorpay",
+        reference_number=payload.razorpay_payment_id,
+        notes=f"Razorpay Order {payload.razorpay_order_id}",
+    )

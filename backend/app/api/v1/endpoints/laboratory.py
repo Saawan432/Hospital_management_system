@@ -20,6 +20,7 @@ from app.models.patient import Patient
 from app.schemas.common import PaginatedResponse
 from app.schemas.laboratory import LabOrderCreate, LabOrderResponse, LabOrderUpdate
 from app.services.audit_service import record_audit
+from app.services.ws_manager import ws_manager
 from app.utils.code_generator import next_sequence_code
 from app.utils.pagination import paginate_query
 
@@ -106,6 +107,12 @@ def create_lab_order(
     )
     db.commit()
     db.refresh(order)
+    ws_manager.emit_event(
+        event_type="lab.order_created",
+        title="New Lab Order",
+        message=f"{order.order_number}: {order.test_name} ({order.priority.upper()}) for {patient.mrn}",
+        severity="warning" if order.priority in ("stat", "urgent") else "info",
+    )
     return _to_response(order)
 
 
@@ -140,4 +147,10 @@ def update_lab_order(
     )
     db.commit()
     db.refresh(order)
+    ws_manager.emit_event(
+        event_type="lab.order_updated",
+        title=f"Lab Order {order.status.replace('_', ' ').title()}",
+        message=f"{order.order_number}: {order.test_name}",
+        severity="danger" if order.is_abnormal else "success",
+    )
     return _to_response(order)

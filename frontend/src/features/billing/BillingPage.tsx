@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { CreditCard, Eye, Plus, Trash2 } from "lucide-react";
 import { billingApi, patientsApi } from "@/api/hms";
 import { NormalizedApiError } from "@/api/client";
+import { loadRazorpayScript } from "@/utils/razorpay";
 import { ErrorAlert } from "@/components/common/ErrorAlert";
 import { Badge, statusToBadgeVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -91,6 +92,76 @@ export const BillingPage: React.FC = () => {
         err instanceof NormalizedApiError ? err.message : "Failed to issue invoice."
       );
     } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRazorpayCheckout = async () => {
+    if (!payTarget) return;
+    setSaving(true);
+    try {
+      const loaded = await loadRazorpayScript();
+      if (!loaded || !window.Razorpay) {
+        addToast("error", "Unable to load Razorpay Checkout SDK.");
+        setSaving(false);
+        return;
+      }
+
+      const numericAmount = Number(payAmount);
+      const order = await billingApi.createRazorpayOrder(
+        payTarget.id,
+        numericAmount,
+        "INR"
+      );
+
+      const rzp = new window.Razorpay({
+        key: order.key_id,
+        amount: order.amount,
+        currency: order.currency,
+        name: "MedCore HMS",
+        description: `Payment for ${order.invoice_number}`,
+        order_id: order.order_id,
+        prefill: {
+          name: payTarget.patient_name,
+        },
+        theme: { color: "#0284c7" },
+        handler: async (response) => {
+          try {
+            const receipt = await billingApi.verifyRazorpayPayment(payTarget.id, {
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+              amount: numericAmount,
+            });
+            addToast(
+              "success",
+              `Razorpay payment verified (Receipt ${receipt.receipt_number})`
+            );
+            setPayTarget(null);
+            void load();
+          } catch (err) {
+            addToast(
+              "error",
+              err instanceof NormalizedApiError
+                ? err.message
+                : "Razorpay signature verification failed."
+            );
+          } finally {
+            setSaving(false);
+          }
+        },
+        modal: {
+          ondismiss: () => setSaving(false),
+        },
+      });
+      rzp.open();
+    } catch (err) {
+      addToast(
+        "error",
+        err instanceof NormalizedApiError
+          ? err.message
+          : "Unable to initiate Razorpay checkout."
+      );
       setSaving(false);
     }
   };
@@ -397,8 +468,15 @@ export const BillingPage: React.FC = () => {
             <Button variant="outline" onClick={() => setPayTarget(null)}>
               Cancel
             </Button>
+            <Button
+              variant="secondary"
+              loading={saving}
+              onClick={() => void handleRazorpayCheckout()}
+            >
+              Pay with Razorpay
+            </Button>
             <Button type="submit" form="pay-form" loading={saving}>
-              Confirm Payment
+              Confirm Manual Payment
             </Button>
           </>
         }
